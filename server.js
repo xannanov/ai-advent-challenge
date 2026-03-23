@@ -24,13 +24,13 @@ app.post('/api/chat', async (req, res) => {
             return res.status(400).json({ error: 'Invalid messages format' });
         }
 
-        // Формируем запрос к GLM API
+        // Формируем запрос к GLM API с streaming
         const response = await axios.post(
             'https://api.z.ai/api/paas/v4/chat/completions',
             {
                 model: 'glm-4.7-flash',
                 messages: messages,
-                stream: false,
+                stream: true,
                 temperature: 1.0
             },
             {
@@ -38,13 +38,37 @@ app.post('/api/chat', async (req, res) => {
                     'Authorization': `Bearer ${API_KEY}`,
                     'Content-Type': 'application/json'
                 },
+                responseType: 'stream',
                 timeout: 30000
             }
         );
 
-        const assistantMessage = response.data.choices[0].message.content;
+        // Читаем потоковый ответ
+        let assistantMessage = '';
 
-        res.json({ message: assistantMessage });
+        response.data.on('data', (chunk) => {
+            const lines = chunk.toString().split('\n');
+            for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                    const data = line.slice(6);
+                    if (data === '[DONE]') break;
+
+                    try {
+                        const parsed = JSON.parse(data);
+                        const content = parsed.choices?.[0]?.delta?.content;
+                        if (content) {
+                            assistantMessage += content;
+                        }
+                    } catch (e) {
+                        // Игнорируем ошибку парсинга
+                    }
+                }
+            }
+        });
+
+        response.data.on('end', () => {
+            res.json({ message: assistantMessage });
+        });
 
     } catch (error) {
         console.error('Error:', error.response?.data || error.message);

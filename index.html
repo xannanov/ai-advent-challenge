@@ -187,6 +187,7 @@
 
     <script>
         let conversationHistory = [];
+        let currentStreamingMessage = null;
 
         const chatContainer = document.getElementById('chatContainer');
         const messageInput = document.getElementById('messageInput');
@@ -211,7 +212,8 @@
             messageInput.value = '';
             messageInput.style.height = 'auto';
 
-            // Показываем индикатор загрузки
+            // Создаем элемент для ответа ассистента
+            createStreamingMessage();
             showLoading();
 
             // Отправляем запрос на сервер
@@ -224,16 +226,50 @@
                     messages: conversationHistory
                 })
             })
-            .then(response => response.json())
-            .then(data => {
+            .then(response => {
                 removeLoading();
-                if (data.error) {
-                    addMessage('assistant', 'Ошибка: ' + data.error);
-                    return;
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
                 }
-                const assistantMessage = data.message;
-                addMessage('assistant', assistantMessage);
-                conversationHistory.push({ role: 'assistant', content: assistantMessage });
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+
+                function readStream() {
+                    reader.read().then(({ done, value }) => {
+                        if (done) {
+                            conversationHistory.push({ role: 'assistant', content: currentStreamingMessage.textContent });
+                            return;
+                        }
+
+                        const chunk = decoder.decode(value, { stream: true });
+                        const lines = chunk.split('\n');
+
+                        for (const line of lines) {
+                            if (line.startsWith('data: ')) {
+                                const data = line.slice(6);
+                                if (data === '[DONE]') continue;
+
+                                try {
+                                    const parsed = JSON.parse(data);
+                                    const content = parsed.choices?.[0]?.delta?.content;
+                                    if (content) {
+                                        currentStreamingMessage.textContent += content;
+                                        chatContainer.scrollTop = chatContainer.scrollHeight;
+                                    }
+                                } catch (e) {
+                                    // Игнорируем ошибки парсинга
+                                }
+                            }
+                        }
+
+                        return readStream();
+                    }).catch(error => {
+                        removeLoading();
+                        addMessage('assistant', 'Ошибка: ' + error.message);
+                    });
+                }
+
+                return readStream();
             })
             .catch(error => {
                 removeLoading();
@@ -257,6 +293,26 @@
             messageDiv.appendChild(textDiv);
             chatContainer.appendChild(messageDiv);
             chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        function createStreamingMessage() {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message assistant';
+
+            const nameDiv = document.createElement('div');
+            nameDiv.className = 'name';
+            nameDiv.textContent = 'GLM';
+
+            const textDiv = document.createElement('div');
+            textDiv.className = 'text';
+            textDiv.style.whiteSpace = 'pre-wrap';
+
+            messageDiv.appendChild(nameDiv);
+            messageDiv.appendChild(textDiv);
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+
+            currentStreamingMessage = textDiv;
         }
 
         function showLoading() {
