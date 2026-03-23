@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Настройки чата</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background: #1a1a1a;
+            color: #fff;
+            min-height: 100vh;
+        }
+
+        .page {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 24px 20px 40px;
+        }
+
+        .top-nav {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .title {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .chat-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid #374151;
+            color: #fff;
+            text-decoration: none;
+            font-size: 14px;
+            transition: background 0.2s, border-color 0.2s;
+        }
+
+        .chat-link:hover {
+            background: #2e2e2e;
+            border-color: #4b5563;
+        }
+
+        .card {
+            background: #252525;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            padding: 16px;
+        }
+
+        .field {
+            margin-bottom: 16px;
+        }
+
+        .field:last-child {
+            margin-bottom: 0;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 14px;
+            opacity: 0.9;
+        }
+
+        input,
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #374151;
+            background: #1a1a1a;
+            color: #fff;
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        input:focus,
+        textarea:focus {
+            outline: none;
+            border-color: #3b82f6;
+        }
+
+        textarea {
+            min-height: 140px;
+            resize: vertical;
+        }
+
+        .hint {
+            font-size: 12px;
+            color: #9ca3af;
+            margin-top: 6px;
+            line-height: 1.4;
+        }
+
+        .actions {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+        }
+
+        button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .primary {
+            background: #3b82f6;
+            color: #fff;
+        }
+
+        .primary:hover {
+            background: #2563eb;
+        }
+
+        .secondary {
+            background: #374151;
+            color: #fff;
+        }
+
+        .secondary:hover {
+            background: #4b5563;
+        }
+
+        .status {
+            margin-top: 12px;
+            font-size: 13px;
+            color: #86efac;
+            min-height: 18px;
+        }
+    </style>
+</head>
+<body>
+    <main class="page">
+        <div class="top-nav">
+            <h1 class="title">Настройки</h1>
+            <a href="/" class="chat-link">В чат</a>
+        </div>
+
+        <section class="card">
+            <div class="field">
+                <label for="maxWordsInput">Ограничение длины ответа (слов)</label>
+                <input id="maxWordsInput" type="number" min="1" step="1" placeholder="Например: 120">
+                <div class="hint">Пусто = без ограничения.</div>
+            </div>
+
+            <div class="field">
+                <label for="systemPromptInput">Системный промпт</label>
+                <textarea id="systemPromptInput" placeholder="Опишите стиль и правила поведения модели..."></textarea>
+                <div class="hint">Этот текст будет добавлен как системное сообщение перед диалогом.</div>
+            </div>
+
+            <div class="field">
+                <label for="stopWordInput">Стоп-слово</label>
+                <input id="stopWordInput" type="text" placeholder="Например: [STOP]">
+                <div class="hint">Если слово встретится в ответе, вывод остановится на нем.</div>
+            </div>
+
+            <div class="actions">
+                <button class="primary" id="saveBtn">Сохранить</button>
+                <button class="secondary" id="resetBtn">Сбросить</button>
+            </div>
+            <div class="status" id="status"></div>
+        </section>
+    </main>
+
+    <script>
+        const maxWordsInput = document.getElementById('maxWordsInput');
+        const systemPromptInput = document.getElementById('systemPromptInput');
+        const stopWordInput = document.getElementById('stopWordInput');
+        const saveBtn = document.getElementById('saveBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const status = document.getElementById('status');
+
+        function loadSettings() {
+            const maxWords = localStorage.getItem('chat.maxWords') || '';
+            const systemPrompt = localStorage.getItem('chat.systemPrompt') || '';
+            const stopWord = localStorage.getItem('chat.stopWord') || '';
+
+            maxWordsInput.value = maxWords;
+            systemPromptInput.value = systemPrompt;
+            stopWordInput.value = stopWord;
+        }
+
+        function saveSettings() {
+            const rawMaxWords = maxWordsInput.value.trim();
+            const maxWordsValue = Number.parseInt(rawMaxWords, 10);
+
+            if (rawMaxWords && (!Number.isInteger(maxWordsValue) || maxWordsValue < 1)) {
+                status.textContent = 'Лимит слов должен быть целым числом больше 0';
+                status.style.color = '#fca5a5';
+                return;
+            }
+
+            if (rawMaxWords) {
+                localStorage.setItem('chat.maxWords', String(maxWordsValue));
+            } else {
+                localStorage.removeItem('chat.maxWords');
+            }
+
+            localStorage.setItem('chat.systemPrompt', systemPromptInput.value.trim());
+            localStorage.setItem('chat.stopWord', stopWordInput.value.trim());
+
+            status.textContent = 'Настройки сохранены';
+            status.style.color = '#86efac';
+        }
+
+        function resetSettings() {
+            localStorage.removeItem('chat.maxWords');
+            localStorage.removeItem('chat.systemPrompt');
+            localStorage.removeItem('chat.stopWord');
+            loadSettings();
+            status.textContent = 'Настройки сброшены';
+            status.style.color = '#fbbf24';
+        }
+
+        saveBtn.addEventListener('click', saveSettings);
+        resetBtn.addEventListener('click', resetSettings);
+        loadSettings();
+    </script>
+</body>
+</html>

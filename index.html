@@ -75,6 +75,37 @@
             border-top: 1px solid #374151;
         }
 
+        .top-nav {
+            padding: 14px 20px;
+            background: #252525;
+            border-bottom: 1px solid #374151;
+        }
+
+        .top-nav-inner {
+            max-width: 800px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        .settings-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid #374151;
+            color: #fff;
+            text-decoration: none;
+            font-size: 14px;
+            transition: background 0.2s, border-color 0.2s;
+        }
+
+        .settings-link:hover {
+            background: #2e2e2e;
+            border-color: #4b5563;
+        }
+
         .input-wrapper {
             max-width: 800px;
             margin: 0 auto;
@@ -177,6 +208,11 @@
     </style>
 </head>
 <body>
+    <div class="top-nav">
+        <div class="top-nav-inner">
+            <a href="/settings.html" class="settings-link">Настройки</a>
+        </div>
+    </div>
     <div class="chat-container" id="chatContainer"></div>
     <div class="input-container">
         <div class="input-wrapper">
@@ -188,6 +224,8 @@
     <script>
         let conversationHistory = [];
         let currentStreamingMessage = null;
+        let isGenerating = false;
+        let activeStreamState = null;
 
         const chatContainer = document.getElementById('chatContainer');
         const messageInput = document.getElementById('messageInput');
@@ -202,7 +240,70 @@
 
         sendButton.addEventListener('click', sendMessage);
 
+        const TYPING_FRAME_MS = 16;
+        const BASE_CHARS_PER_TICK = 3;
+        const MAX_CHARS_PER_TICK = 14;
+
+        function getChatSettings() {
+            const maxWordsRaw = localStorage.getItem('chat.maxWords') || '';
+            const maxWordsNumber = Number.parseInt(maxWordsRaw, 10);
+            const maxWords = Number.isInteger(maxWordsNumber) && maxWordsNumber > 0
+                ? maxWordsNumber
+                : null;
+
+            return {
+                maxWords,
+                systemPrompt: (localStorage.getItem('chat.systemPrompt') || '').trim(),
+                stopWord: (localStorage.getItem('chat.stopWord') || '').trim()
+            };
+        }
+
+        function finalizeStream(state, fallbackText = '') {
+            if (!state || state.finalized) return;
+            state.finalized = true;
+
+            if (state.timerId) {
+                clearTimeout(state.timerId);
+                state.timerId = null;
+            }
+
+            if (!state.renderedText && fallbackText) {
+                state.renderedText = fallbackText;
+                state.element.textContent = fallbackText;
+            }
+
+            conversationHistory.push({ role: 'assistant', content: state.renderedText || fallbackText || '' });
+            if (activeStreamState === state) {
+                activeStreamState = null;
+            }
+        }
+
+        function runTypingLoop(state) {
+            if (!state || state.finalized) return;
+
+            const backlog = state.pendingText.length;
+            if (backlog > 0) {
+                const charsPerTick = Math.min(
+                    MAX_CHARS_PER_TICK,
+                    BASE_CHARS_PER_TICK + Math.floor(backlog / 40)
+                );
+                const nextChunk = state.pendingText.slice(0, charsPerTick);
+                state.pendingText = state.pendingText.slice(charsPerTick);
+                state.renderedText += nextChunk;
+                state.element.textContent = state.renderedText;
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            }
+
+            if (state.done && state.pendingText.length === 0) {
+                finalizeStream(state, 'Пустой ответ от модели');
+                return;
+            }
+
+            state.timerId = setTimeout(() => runTypingLoop(state), TYPING_FRAME_MS);
+        }
+
         function sendMessage() {
+            if (isGenerating) return;
             const text = messageInput.value.trim();
             if (!text) return;
 
@@ -215,65 +316,123 @@
             // Создаем элемент для ответа ассистента
             createStreamingMessage();
             showLoading();
+            isGenerating = true;
 
-            // Отправляем запрос на сервер
+            // Отправляем запрос на сервер и читаем SSE-стрим чанков.
             fetch('/api/chat', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({
-                    messages: conversationHistory
+                    messages: conversationHistory,
+                    settings: getChatSettings()
                 })
             })
-            .then(response => {
-                removeLoading();
+            .then((response) => {
                 if (!response.ok) {
                     throw new Error(`HTTP error! status: ${response.status}`);
                 }
                 const reader = response.body.getReader();
                 const decoder = new TextDecoder();
+                let buffer = '';
+                let isDone = false;
+                const streamState = {
+                    element: currentStreamingMessage,
+                    pendingText: '',
+                    renderedText: '',
+                    timerId: null,
+                    done: false,
+                    finalized: false
+                };
+                activeStreamState = streamState;
+                runTypingLoop(streamState);
 
                 function readStream() {
-                    reader.read().then(({ done, value }) => {
-                        if (done) {
-                            conversationHistory.push({ role: 'assistant', content: currentStreamingMessage.textContent });
+                    return reader.read().then(({ done, value }) => {
+                        if (done || isDone) {
+                            streamState.done = true;
+                            if (done && buffer.trim()) {
+                                // Обрабатываем возможный неполный хвост SSE буфера перед завершением.
+                                const dataLines = buffer
+                                    .split('\n')
+                                    .filter(line => line.startsWith('data: '))
+                                    .map(line => line.slice(6).trim())
+                                    .filter(Boolean);
+
+                                for (const data of dataLines) {
+                                    try {
+                                        const parsed = JSON.parse(data);
+                                        if (parsed.type === 'token' && parsed.content) {
+                                            streamState.pendingText += parsed.content;
+                                        }
+                                    } catch (_e) {
+                                        // Игнорируем неполный/битый хвост.
+                                    }
+                                }
+                            }
                             return;
                         }
 
-                        const chunk = decoder.decode(value, { stream: true });
-                        const lines = chunk.split('\n');
+                        buffer += decoder.decode(value, { stream: true });
+                        const events = buffer.split('\n\n');
+                        buffer = events.pop() || '';
 
-                        for (const line of lines) {
-                            if (line.startsWith('data: ')) {
-                                const data = line.slice(6);
-                                if (data === '[DONE]') continue;
+                        for (const eventBlock of events) {
+                            const dataLines = eventBlock
+                                .split('\n')
+                                .filter(line => line.startsWith('data: '))
+                                .map(line => line.slice(6).trim())
+                                .filter(Boolean);
 
+                            for (const data of dataLines) {
                                 try {
                                     const parsed = JSON.parse(data);
-                                    const content = parsed.choices?.[0]?.delta?.content;
-                                    if (content) {
-                                        currentStreamingMessage.textContent += content;
-                                        chatContainer.scrollTop = chatContainer.scrollHeight;
+                                    if (parsed.type === 'error') {
+                                        throw new Error(parsed.error || 'Ошибка стрима');
+                                    }
+                                    if (parsed.type === 'done') {
+                                        isDone = true;
+                                        streamState.done = true;
+                                        break;
+                                    }
+                                    if (parsed.type === 'token' && parsed.content) {
+                                        streamState.pendingText += parsed.content;
                                     }
                                 } catch (e) {
-                                    // Игнорируем ошибки парсинга
+                                    throw e;
                                 }
                             }
+
+                            if (isDone) break;
                         }
 
                         return readStream();
-                    }).catch(error => {
-                        removeLoading();
-                        addMessage('assistant', 'Ошибка: ' + error.message);
                     });
                 }
 
                 return readStream();
             })
             .catch(error => {
+                const errorText = 'Ошибка соединения: ' + error.message;
+                if (activeStreamState && !activeStreamState.finalized) {
+                    activeStreamState.pendingText = '';
+                    activeStreamState.renderedText = errorText;
+                    activeStreamState.element.textContent = errorText;
+                    finalizeStream(activeStreamState, errorText);
+                }
+                if (currentStreamingMessage) {
+                    currentStreamingMessage.textContent = errorText;
+                } else {
+                    addMessage('assistant', errorText);
+                }
+            })
+            .finally(() => {
+                if (activeStreamState && !activeStreamState.finalized) {
+                    activeStreamState.done = true;
+                }
+                isGenerating = false;
                 removeLoading();
-                addMessage('assistant', 'Ошибка соединения: ' + error.message);
             });
         }
 
